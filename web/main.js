@@ -14,13 +14,13 @@ for(const z of zones){
  const row=el('legend').insertRow();row.insertCell().textContent=z.label;
  for(const color of [z.provincial,z.atm]){const chip=make('span','','swatch');chip.style.background=color;row.insertCell().append(chip);}
 }
-const map=L.map('map',{attributionControl:false,zoomControl:false,preferCanvas:true,minZoom:6,maxZoom:20,maxBounds:[[-38.25,-72],[-31,-65.4]],maxBoundsViscosity:.9}).setView([-32.985,-68.725],10);
+const map=L.map('map',{attributionControl:true,zoomControl:false,preferCanvas:true,minZoom:6,maxZoom:20,maxBounds:[[-38.25,-72],[-31,-65.4]],maxBoundsViscosity:.9}).setView([-32.985,-68.725],10);
 const whole=L.latLngBounds([[-37.59,-70.63],[-31.96,-66.45]]);
 for(const [name,z] of Object.entries({province:380,atmRaster:395,departments:410,labels:420,selection:450})){
  const pane=map.createPane(name);pane.style.zIndex=z;pane.style.pointerEvents='none';
 }
 L.geoJSON(boundaries,{pane:'departments',interactive:false,style:{color:'#7c9084',weight:1.1,dashArray:'4 5',opacity:.7,fill:false}}).addTo(map);
-const labels=L.layerGroup().addTo(map);
+const labels=L.layerGroup();
 const centers=['Mendoza','San Rafael','Malargüe','General Alvear','Tunuyán','San Martín','Lavalle','La Paz','Uspallata','Santa Rosa','Tupungato','San Carlos','Rivadavia','Maipú','Godoy Cruz','Luján de Cuyo','Junín','Las Heras','Guaymallén'];
 function labelPlaces(){
  labels.clearLayers();const occupied=[];
@@ -45,6 +45,39 @@ function status(k,message,retry){
   const line=make('div',message);if(retry){const btn=make('button','Reintentar','small');btn.onclick=retry;line.append(' ',btn);}box.append(line);
  }
 }
+map.attributionControl.setPrefix(false);
+const baseMaps = {
+ satelite: L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  maxNativeZoom: 18, maxZoom: 20, noWrap: true,
+  attribution: '<a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noopener">Esri</a>, Vantor, Earthstar Geographics, GIS User Community'
+ }),
+ osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxNativeZoom: 19, maxZoom: 20, noWrap: true, referrerPolicy: 'origin',
+  attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'
+ })
+};
+let activeBase;
+function selectBase(name) {
+ const layer = baseMaps[name];
+ if (layer === activeBase) return;
+ if (activeBase) activeBase.remove();
+ activeBase = layer;
+ status('base');
+ layer.addTo(map);
+ if (name === 'satelite') labels.addTo(map);
+ else labels.remove();
+}
+for (const layer of Object.values(baseMaps)) {
+ let failed = false;
+ layer.on('loading', () => { failed = false; });
+ layer.on('tileerror', () => { failed = true; });
+ layer.on('load', () => {
+  if (layer === activeBase) status('base', failed ? 'Carga incompleta del mapa de base.' : '', failed ? () => layer.redraw() : null);
+ });
+}
+const basePicker = document.querySelector('.basemap');
+basePicker.onchange = event => selectBase(event.target.value);
+selectBase(basePicker.querySelector(':checked').value);
 let province,provTask,zoneFeatures=[];
 async function provinceOn(){
  if(!el('prov').checked){if(province)province.remove();status('prov');return;}
@@ -56,14 +89,14 @@ async function provinceOn(){
    const bytes=await r.arrayBuffer();
    const raw=new Uint8Array(bytes)[0]===31?await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json():JSON.parse(new TextDecoder().decode(bytes));
    const collection=feature(raw,raw.objects.zones);
-   province=L.geoJSON(collection,{pane:'province',interactive:false,smoothFactor:.65,style:f=>({color:colors.get(f.properties.z),weight:1,opacity:.8,fillOpacity:.58})});
+   province=L.geoJSON(collection,{pane:'province',interactive:false,smoothFactor:.65,style:f=>({color:colors.get(f.properties.z),weight:1,opacity:.8,fillOpacity:.44})});
    zoneFeatures=province.getLayers().map(l=>({geom:l.feature.geometry,bounds:l.getBounds(),zone:l.feature.properties.z}));
   })();
   await provTask;if(el('prov').checked)province.addTo(map);status('prov');
  }catch{provTask=null;if(el('prov').checked)status('prov','No se pudo cargar la zonificación provincial.',provinceOn);}
 }
 el('prov').onchange=provinceOn;provinceOn();
-const overview=L.imageOverlay('/data/atm.webp',[[-37.65,-71.1],[-31.85,-66.25]],{pane:'atmRaster',opacity:.79,interactive:false});
+const overview=L.imageOverlay('/data/atm.webp',[[-37.65,-71.1],[-31.85,-66.25]],{pane:'atmRaster',opacity:.61,interactive:false});
 overview.on('error',()=>{if(el('atm').checked)status('atm','No se pudo cargar la vista general ATM.',refreshAtm);});
 const detailImages=L.layerGroup().addTo(map);let frame=0,activeController,lastView,partial=false;
 function dispose(){detailImages.eachLayer(l=>{if(l._url?.startsWith('blob:'))URL.revokeObjectURL(l._url);});detailImages.clearLayers();}
@@ -89,7 +122,7 @@ async function refreshAtm(){
  await Promise.all(jobs.map(async({clip,url})=>{
   try{const r=await fetch(url,{signal:controller.signal});if(!r.ok||!r.headers.get('content-type')?.includes('image/png'))throw Error();
    const blob=await r.blob();if(id!==frame)return;
-   L.imageOverlay(URL.createObjectURL(blob),clip,{pane:'atmRaster',opacity:.82,interactive:false}).addTo(detailImages);
+   L.imageOverlay(URL.createObjectURL(blob),clip,{pane:'atmRaster',opacity:.65,interactive:false}).addTo(detailImages);
   }catch{if(id===frame)errors++;}
  }));
  if(id===frame)partial=Boolean(errors);
