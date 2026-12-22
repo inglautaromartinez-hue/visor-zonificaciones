@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import {satelliteLayer} from './satellite.js';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import {feature} from 'topojson-client';
@@ -47,8 +48,8 @@ function status(k,message,retry){
 }
 map.attributionControl.setPrefix(false);
 const baseMaps = {
- satelite: L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false', {
-  maxNativeZoom: 18, maxZoom: 20, noWrap: true,
+ satelite: satelliteLayer(L,{
+  maxNativeZoom:19, maxZoom:20, noWrap:true,
   attribution: '<a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noopener">Esri</a>, Vantor, Earthstar Geographics, GIS User Community'
  }),
  osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -71,9 +72,14 @@ for (const layer of Object.values(baseMaps)) {
  let failed = false;
  layer.on('loading', () => { failed = false; });
  layer.on('tileerror', () => { failed = true; });
- layer.on('load', () => {
-  if (layer === activeBase) status('base', failed ? 'Carga incompleta del mapa de base.' : '', failed ? () => layer.redraw() : null);
- });
+ function checkBase(){
+  if(layer!==activeBase||layer.isLoading())return;
+  const quality=layer.coverage?.(map);
+  if(quality==='missing'||failed)status('base',quality==='missing'?'Imagen satelital sin cobertura en parte de la vista. Podés elegir OpenStreetMap.':'Carga incompleta del mapa de base.',()=>layer.redraw());
+  else status('base',quality==='enlarged'?'Imagen satelital ampliada. Se mantiene la escala del mapa.':'');
+ }
+ layer.on('load',checkBase);
+ map.on('moveend',checkBase);
 }
 const basePicker = document.querySelector('.basemap');
 basePicker.onchange = event => selectBase(event.target.value);
@@ -145,6 +151,8 @@ function provincialAt(ll){
  return [...new Set(matches.map(f=>f.zone))].join(' / ');
 }
 function selectParcel(f,point,focus){
+ if(point&&f.properties.nc)el('query').value=f.properties.nc;
+ if(location.hash.startsWith('#nc=')&&f.properties.nc)history.replaceState(null,'','#nc='+f.properties.nc);
  el('results').replaceChildren();selection.clearLayers();
  L.geoJSON(f,{pane:'selection',interactive:false,style:{fill:false,color:'#fff',weight:6}}).addTo(selection);
  const geom=L.geoJSON(f,{pane:'selection',interactive:false,style:{fill:false,color:'#253c52',weight:3}}).addTo(selection);
@@ -171,6 +179,8 @@ async function api(route,params){
 }
 async function atPoint(ll,move){
  const id=start();const p=L.latLng(ll);
+ if(globalThis.IdecamNC.normalize(el('query').value))el('query').value='';
+ if(location.hash.startsWith('#nc='))history.replaceState(null,'',location.pathname+location.search);
  if(!inside([p.lat,p.lng])){msg('El punto está fuera de Mendoza.');return;}
  marker(p);if(move)map.setView(p,17);
  msg('Buscando parcelas en el punto…');
@@ -186,6 +196,7 @@ function approximate(nc){
  map.stop().setView(ll,18,{animate:false});
 }
 async function searchNC(nc,id){
+ if(location.hash.startsWith('#nc='))history.replaceState(null,'','#nc='+nc);
  msg('Buscando nomenclatura en los 18 departamentos…');
  const result=await globalThis.IdecamNC.lookup(nc,{signal:lookupController.signal});
  if(id!==current)return;
