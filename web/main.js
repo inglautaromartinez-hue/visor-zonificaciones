@@ -2,7 +2,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import './style.css';
 import {feature} from 'topojson-client';
-import {zones} from '../server/zones.js';
+import {zones,classify} from '../server/zones.js';
 import {inside,clean,coordinatePair,positional} from './location.js';
 import places from './places.json';
 import boundaries from './departments.json';
@@ -47,7 +47,7 @@ function status(k,message,retry){
 }
 map.attributionControl.setPrefix(false);
 const baseMaps = {
- satelite: L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+ satelite: L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false', {
   maxNativeZoom: 18, maxZoom: 20, noWrap: true,
   attribution: '<a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noopener">Esri</a>, Vantor, Earthstar Geographics, GIS User Community'
  }),
@@ -169,38 +169,71 @@ async function api(route,params){
  const r=await fetch('/api/'+route+'?'+new URLSearchParams(params),{signal:lookupController.signal});
  const data=await r.json();if(!r.ok)throw Error(data.error||'No se pudo completar la consulta.');return data;
 }
-async function atPoint(ll,move,approx=false){
+async function atPoint(ll,move){
  const id=start();const p=L.latLng(ll);
  if(!inside([p.lat,p.lng])){msg('El punto está fuera de Mendoza.');return;}
  marker(p);if(move)map.setView(p,17);
- msg(approx?'Ubicación aproximada por NC. Buscando gráficas en el punto…':'Buscando parcelas en el punto…');
- try{const result=await api('punto',{x:p.lng,y:p.lat});if(id!==current)return;
-  if(approx&&result.items.length){msg('Ubicación aproximada por NC. Elegí la gráfica para confirmarla.');result.items.forEach(f=>choice(f.properties.nc+' · '+f.properties.zona,()=>selectParcel(f,p,true)));}
-  else showMatches(result,p,false);
- }catch(e){if(id===current){msg(e.message);choice('Reintentar consulta en el punto',()=>atPoint(p,false,approx));}}
+ msg('Buscando parcelas en el punto…');
+ try{const result=await api('punto',{x:p.lng,y:p.lat});if(id===current)showMatches(result,p,false);}
+ catch(e){if(id===current){msg(e.message);choice('Reintentar consulta en el punto',()=>atPoint(p,false));}}
 }
+// El marcador posicional es solo una referencia. Nunca se consulta el polígono
+// que lo contiene ni se le asigna una zona al punto.
+function approximate(nc){
+ const ll=positional(nc);
+ if(!ll)return;
+ L.circleMarker(ll,{pane:'selection',radius:8,weight:3,color:'#fff',fillColor:'#dc7000',fillOpacity:1,interactive:false}).addTo(selection);
+ map.stop().setView(ll,18,{animate:false});
+}
+async function searchNC(nc,id){
+ msg('Buscando nomenclatura en los 18 departamentos…');
+ const result=await globalThis.IdecamNC.lookup(nc,{signal:lookupController.signal});
+ if(id!==current)return;
+ const items=result.features.map(({geometry,properties:p})=>({
+  type:'Feature',geometry,properties:{nc:p.NOMENCLATU,zona:classify(p.ZONA),departamento:p.DEPARTAMEN||'Departamento sin dato'}
+ }));
+ function choose(f){
+  el('query').value=f.properties.nc;
+  selectParcel(f,null,true);
+  if(result.failed.length)el('detail').append(make('p','Consulta incompleta. Se muestra únicamente la gráfica elegida.'));
+ }
+ if(result.status==='found'){choose(items[0]);return;}
+ if(result.point&&result.status!=='multiple')approximate(nc);
+ msg(result.title+'. '+result.message);
+ if(result.failed.length)choice('Reintentar búsqueda',()=>el('search').requestSubmit());
+ items.forEach((f,i)=>choice((i+1)+'. '+f.properties.nc+' · '+f.properties.zona,()=>choose(f)));
+}
+el('query').addEventListener('input',start);
 map.on('click',e=>atPoint(e.latlng,false));
 el('search').onsubmit=async e=>{
  e.preventDefault();const raw=el('query').value.trim(),id=start();if(!raw){msg('Ingresá una nomenclatura, coordenadas, una dirección o localidad.');return;}
- const nc=raw.replace(/[-.\s]/g,''),isNC=/^\d{16}(\d{5})?$/.test(nc),ll=coordinatePair(raw);
+ const nc=globalThis.IdecamNC.normalize(raw),isNC=Boolean(nc),ll=coordinatePair(raw);
  if(ll){await atPoint(ll,true);return;}
  if(!isNC&&(/^(https?:|[-\d.,;\s]+$)/i.test(raw))){msg('Usá una NC de 16 o 21 dígitos, o latitud y longitud de Mendoza. En Maps, copiá las coordenadas o la URL que las contiene.');return;}
  try{
-  if(isNC){
-   msg('Buscando nomenclatura…');const data=await api('nc',{nc});if(id!==current)return;
-   if(data.items.length)showMatches(data,null,true);else msg('No se encontró una gráfica para esa nomenclatura.');
-   const p=positional(nc);if(p&&(!data.items.length||data.items.length>1||data.match==='matriz'))choice('Ubicar punto aproximado de la NC',()=>atPoint(p,true,true));return;
-  }
+  if(isNC){await searchNC(nc,id);return;}
   if(raw.length<3){msg('Escribí al menos tres caracteres.');return;}
   const q=clean(raw);
   const local=places.filter(p=>clean(p[0]).includes(q)||clean(p[0]+' '+p[1]).includes(q)).sort((a,b)=>Number(clean(b[0])===q)-Number(clean(a[0])===q)).slice(0,12);
   if(local.length){msg('Elegí la localidad.');local.forEach(p=>choice(p[0]+' · '+p[1],()=>{start();map.setView([p[2],p[3]],14);msg('Tocá una parcela para consultarla.');}));return;}
   msg('Buscando dirección…');const data=await api('direccion',{q:raw});if(id!==current)return;
   msg(data.items.length?'Elegí una dirección.':'Sin coincidencias. Probá con calle, altura y departamento.');data.items.forEach(p=>choice(p.label,()=>atPoint([p.y,p.x],true)));
- }catch(err){if(id!==current)return;msg(err.message);if(isNC&&positional(nc))choice('Ubicar punto aproximado de la NC',()=>atPoint(positional(nc),true,true));choice('Reintentar búsqueda',()=>el('search').requestSubmit());}
+ }catch(err){
+  if(id!==current)return;
+  if(isNC){
+   approximate(nc);
+   msg('Consulta incompleta. '+(positional(nc)?'Ubicación aproximada según la NC. ':'')+'No se pudo verificar el parcelario.');
+  }else msg(err.message);
+  choice('Reintentar búsqueda',()=>el('search').requestSubmit());
+ }
 };
+function readHash(){
+ const nc=globalThis.IdecamNC.normalize(new URLSearchParams(location.hash.slice(1)).get('nc'));
+ if(nc){el('query').value=nc;el('search').requestSubmit();}
+}
+window.addEventListener('hashchange',readHash);readHash();
 const collapse=el('collapse'),legend=document.querySelector('table');
 function legendOpen(open){legend.hidden=!open;collapse.textContent=open?'⌃':'⌄';collapse.setAttribute('aria-expanded',String(open));collapse.setAttribute('aria-label',open?'Ocultar referencias':'Mostrar referencias');}
 collapse.setAttribute('aria-controls','reference-table');legend.id='reference-table';collapse.onclick=()=>legendOpen(legend.hidden);
 const media=matchMedia('(max-width:740px)');legendOpen(!media.matches);media.onchange=()=>legendOpen(!media.matches);
-new ResizeObserver(()=>map.invalidateSize({pan:false})).observe(el('map-section'));
+new ResizeObserver(()=>map.invalidateSize({pan:true,animate:false})).observe(el('map-section'));

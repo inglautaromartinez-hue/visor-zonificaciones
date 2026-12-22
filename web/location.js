@@ -1,4 +1,4 @@
-import proj4 from 'proj4';
+import './idecam-nc.js';
 export const inside=([lat,lon])=>lat>=-37.8&&lat<=-31.5&&lon>=-71.5&&lon<=-66;
 export const clean=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
 export function coordinatePair(raw){
@@ -22,8 +22,6 @@ export function coordinatePair(raw){
  return null;
 }
 export function positional(nc){
- const m=nc.match(/^\d{2}(2\d{6})(6\d{6})(?:\d{5})?$/);
- if(!m)return null;
- const [lon,lat]=proj4('+proj=tmerc +lat_0=-90 +lon_0=-69 +k=1 +x_0=2500000 +y_0=0 +ellps=WGS84 +units=m +no_defs +towgs84=-0.41,0.46,-0.35','EPSG:4326',[+m[1],+m[2]]);
- return inside([lat,lon])?[lat,lon]:null;
+ const xy=globalThis.IdecamNC.position(nc);
+ return xy?[xy[1],xy[0]]:null;
 }

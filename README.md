@@ -4,7 +4,7 @@ Visor de comparación entre la clasificación territorial provincial y la zona c
 
 ## Consulta
 
-- Nomenclatura catastral de 21 dígitos, admitiendo guiones y ceros iniciales. Si corresponde, busca la matriz por los primeros 16 dígitos y permite elegir entre las gráficas coincidentes. Una NC posicional admite ubicación aproximada.
+- La búsqueda de NC admite 16 y 21 dígitos y conserva los ceros iniciales. Consulta los 18 WFS sin limitarse a la vista. Si falta la gráfica y la NC es posicional, centra un punto aproximado sin asignar zona ni seleccionar parcelas vecinas. Si falla algún servicio, avisa que la consulta quedó incompleta y ofrece reintentar. Las unidades alternativas requieren selección manual. Se puede abrir una consulta con `#nc=152483202627889600001`.
 - Latitud y longitud, coordenadas copiadas de Maps, URL de Maps con coordenadas, direcciones, localidades y clic en el mapa.
 - En una consulta por punto, la ficha muestra la categoría provincial **en ese punto** y la categoría ATM **de la parcela**. Una parcela puede cruzar más de una zona provincial.
 
